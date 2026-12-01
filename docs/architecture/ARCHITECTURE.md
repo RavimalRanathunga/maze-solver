@@ -122,7 +122,8 @@ Current state. Reasoning lives in
 [`decisions/0002`](decisions/0002-drive-and-sensing-hardware-allocation.md) for
 drive and sensing and
 [`decisions/0007`](decisions/0007-non-blocking-ultrasonic-ranging.md) for the
-ultrasonic echo path; per-module detail is in [`modules/`](modules/).
+ultrasonic echo path, with the pins moved to the PCB's by
+[`decisions/0029`](decisions/0029-follow-the-pcb-for-the-pin-map.md); per-module detail is in [`modules/`](modules/).
 
 ### Ports
 
@@ -130,10 +131,11 @@ ultrasonic echo path; per-module detail is in [`modules/`](modules/).
 |---|---|---|
 | A0–A7 | `PF0`–`PF7` | IR array channels, read as one `PINF` |
 | 36 | `PC1` | IR array emitter enable |
-| 30 / 32 / 34 | `PC7` / `PC5` / `PC3` | ultrasonic triggers |
-| A10 / A11 / A12 | `PK2` / `PK3` / `PK4` | ultrasonic echoes |
+| 31 / 33 / 35 | `PC6` / `PC4` / `PC2` | ultrasonic triggers |
+| A10 / A12 / A11 | `PK2` / `PK4` / `PK3` | ultrasonic echoes, front / left / right |
 | A8 / A9 | `PK0` / `PK1` | unused (analog inputs) |
-| 2 / 3 / 18 / 19 | `PE4` / `PE5` / `PD3` / `PD2` | encoders |
+| 19 / 18 | `PD2` / `PD3` | left encoder A / B |
+| 2 / 3 | `PE4` / `PE5` | right encoder A / B |
 | 20 / 21 | — | I2C |
 
 `PORTC` is shared between the ultrasonic triggers and the IR emitter enable, so
@@ -148,7 +150,7 @@ eight channels in a single `PINF`, and splitting them across ports loses that.
 | 0 | `millis()` — Arduino core |
 | 1 | motors, right (`OC1A`/`OC1B`) |
 | 2 | unused; 8-bit, so unusable as a 16-bit time base |
-| 3 | free, but its outputs are pins 5/2/3 and 2/3 are the left encoder |
+| 3 | free, but its outputs are pins 5/2/3 and 2/3 are the right encoder |
 | 4 | motors, left (`OC4A`/`OC4B`) |
 | 5 | ultrasonic time base — `TCNT5` only, no timer pin |
 
@@ -221,7 +223,7 @@ Per-module detail is in [`modules/`](modules/); the measured values are in `incl
 
 ## Dual build target
 
-`platformio.ini` defines four environments, all extending `[common]`
+`platformio.ini` defines five environments, all extending `[common]`
 (`-std=gnu++17`, `-Wall`, `-Wextra`, `-Werror`, `-fno-exceptions`) so none
 drifts out of parity
 with the others:
@@ -233,6 +235,10 @@ with the others:
 - `env:native_san`, `env:native_cov` — the same host tests built with
   sanitizers, and with coverage instrumentation. What they are for is in the
   [testing guide](../testing.md).
+- `env:bench` — the bench firmware: `env:mega` with `src/main.cpp` swapped for
+  `tools/bench/bench.cpp`, a serial console that drives the same drivers,
+  perception, motion controller and IR calibration to check the robot and
+  measure it. Not the mission; CI builds it so it keeps compiling.
 
 ## Continuous integration
 
