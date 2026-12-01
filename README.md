@@ -74,6 +74,12 @@ The modules and the operator panel connect through a shield PCB, designed in KiC
 [hardware/shield](hardware/shield/README.md) has the pinout, the power rules, the parts list and the
 factory files.
 
+## Hardware: the Mega shield
+
+The modules, the operator panel and the Mega's 5 V switch connect through a shield PCB, designed in
+KiCad 10: [hardware/shield](hardware/shield/README.md) has the pinout, the power rules (turn **MEGA 5V
+off before plugging in USB**), the parts list and the factory files.
+
 ## Testing and checks
 
 Commits are checked automatically by pre-commit, and every pull request runs the
