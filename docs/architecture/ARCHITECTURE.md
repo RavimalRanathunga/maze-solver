@@ -172,6 +172,14 @@ A future driver on A8/A9 (a battery sense, say) must not write `DIDR2` wholesale
 setting bits 2–4 (`ADC10`–`ADC12`) disables the digital input buffers on the
 echo pins, and `PINK` then reads 0 for them.
 
+### The shield PCB
+
+A shield that plugs onto the Mega routes the panel, a reset button and every pin
+([`hardware/shield/`](../../hardware/shield/README.md), designed, not yet made), but on the map
+before [`decisions/0029`](decisions/0029-follow-the-pcb-for-the-pin-map.md). The robot is built on a
+hand-routed board with the pins above; a new shield revision takes them.
+Reasoning: [`decisions/0023`](decisions/0023-shield-pcb-for-the-mega.md).
+
 ## Driver/algorithm boundary — RobotState
 
 `include/core/RobotState.h` is the only channel between hardware and logic.
