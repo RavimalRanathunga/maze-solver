@@ -224,6 +224,7 @@ inline PartStatus runAExplore(MissionManager &ms, const MissionParams &p, const 
     if (looking && markerWatch(ms.marker, pc, p.pattern)) {
         cellExplorerStopHere(ms.explore);
         if (exitFollows && cellExplorerEdgeOpen(ms.explore, ms.explore.map.heading)) {
+            markerTileKeep(ms.marker, ms.explore.map.pos);
             return PartStatus::HandOver; // straight through: no stop
         }
     } else if (looking) {
@@ -240,9 +241,12 @@ inline PartStatus runAExplore(MissionManager &ms, const MissionParams &p, const 
             return PartStatus::Running;
         case ExploreStatus::Explored: // every reachable tile has been entered
         case ExploreStatus::AtTarget: // Section A's parts never drive to a target (BProve does)
+            return PartStatus::Done;
         case ExploreStatus::Stopped:
+            markerTileKeep(ms.marker, ms.explore.map.pos);
             return PartStatus::Done;
         case ExploreStatus::Braked:
+            markerTileKeep(ms.marker, ms.explore.map.pos);
             return PartStatus::DoneHold;
         case ExploreStatus::Fault:
             ms.fault = ms.explore.fault;
