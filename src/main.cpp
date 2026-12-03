@@ -4,11 +4,13 @@
 //  Hardware is reached only through src/hal/* drivers and the glue in src/app/ - see
 //  RobotState.h. The algorithm is the Section A run (include/mission/RunLoop.h): after the gyro is
 //  zeroed at power-up the robot explores from where it stands until the approach marker, or every
-//  reachable tile without a line calibration.
+//  reachable tile without a line calibration. The maps are saved to EEPROM at the finish and after
+//  the proof (RunSave.h), with the robot standing still.
 // ============================================================================
 
 #include <Arduino.h>
 
+#include "app/eeprom_avr.h"
 #include "app/heading_estimator.h"
 #include "app/operator_io.h"
 #include "app/telemetry.h"
@@ -25,6 +27,7 @@
 #include "spec/fixed/Hardware.h"
 #include "spec/pins/Wired.h"
 #include "spec/tuning/Run.h"
+#include "store/MapStore.h"
 
 static RobotState g_state;
 static RunLoop g_run;
@@ -33,20 +36,12 @@ static bool g_haveCal = false; // a usable IR line calibration was loaded at boo
 static uint8_t g_dip = 0;      // the DIP bank, read while the run waits for its start
 static PanelStart g_start(BUTTON_WIRED);
 
-// The mission's stage as the panel shows it; main is the one place that knows both.
-static PanelRun panelRunOf(RunStage stage, bool counting)
+// A save waits for the chip with the control loop stopped; this keeps the LEDs showing it.
+static void saveIdle(void *)
 {
-    switch (stage) {
-        case RunStage::WaitStart:
-            return counting ? PanelRun::Countdown : PanelRun::Waiting;
-        case RunStage::Running:
-            return PanelRun::Running;
-        case RunStage::Done:
-            return PanelRun::EndedOk;
-        case RunStage::Fault:
-            return PanelRun::EndedBad;
-    }
-    return PanelRun::EndedBad;
+    PanelView view;
+    view.run = PanelRun::Saving;
+    operatorIoTick(millis(), view);
 }
 
 void setup()
@@ -62,9 +57,24 @@ void setup()
     // The IR calibration is kept in EEPROM (line_cal_store.h). Without one that looks real the run
     // reads walls only: it explores every reachable tile and stops, and cannot see the marker.
     LineCalibration cal;
-    g_haveCal = lineCalLoad(cal) && lineCalibrationLooksReal(cal);
+    bool migrated = false;
+    g_haveCal = lineCalLoad(cal, &migrated) && lineCalibrationLooksReal(cal);
+    if (migrated) {
+        Serial.println(F("store: line calibration moved into the layout"));
+    }
     runLoopInit(g_run, imuPresent, g_haveCal ? &cal : nullptr,
                 PartRange{RUN_PART_FIRST, RUN_PART_LAST});
+
+    // The maps kept from an earlier run. Nothing uses them yet (#66); the run saves its own at the
+    // finish.
+    EepromPort eeprom = eepromAvrPort();
+    eeprom.idle = saveIdle;
+    const StoreStatus stored = storeCheck(eeprom);
+    runLoopSetStore(g_run, eeprom, stored);
+    Serial.print(F("store: map A "));
+    Serial.print(stored.mapA ? F("kept") : F("none"));
+    Serial.print(F(", map B "));
+    Serial.println(stored.mapB >= 0 ? F("kept") : F("none"));
     if (!imuPresent) {
         Serial.println(F("run: no gyro, will not start"));
     } else {
@@ -87,6 +97,17 @@ static void readSensors(RobotState &state)
     state.usValid = ultrasonicValidMask();
 }
 
+// Writes the maps that are due. The robot has just stopped on the finish or ended the proof, and
+// its motors were cut with this tick's command (runAlgorithm): a duty left on the pins would keep
+// driving through the wait.
+static void saveMaps()
+{
+    telemetrySaveBegin();
+    const uint32_t beganMs = millis();
+    runLoopSave(g_run);
+    telemetrySaveEnd(g_run, millis() - beganMs);
+}
+
 // The Section A run: perception, mission, then the motors.
 static void runAlgorithm(const RobotState &state)
 {
@@ -96,9 +117,16 @@ static void runAlgorithm(const RobotState &state)
     }
     const PanelMode mode = panelDecode(g_dip);
     panelStartTick(g_start, state.timestampMs, operatorIoStartButton(), mode);
+    // Only an exploring run overwrites the stored maps; a speed run reads them (#66).
+    runSaveArm(g_run.save, mode == PanelMode::Explore);
 
     float headingFixDeg = 0.0f;
-    const DriveCommand cmd = runLoopTick(g_run, state, g_start.go, headingFixDeg);
+    DriveCommand cmd = runLoopTick(g_run, state, g_start.go, headingFixDeg);
+    // A save that is due waits for the chip: the robot stands still, motors off, for it.
+    const bool saving = runLoopSaveDue(g_run);
+    if (saving) {
+        cmd = DriveCommand{};
+    }
 
     // The corridor's measured direction, handed back to the gyro (StepCell.h).
     if (headingFixDeg != 0.0f) {
@@ -115,9 +143,12 @@ static void runAlgorithm(const RobotState &state)
     }
 
     telemetryTick(g_run, state, cmd);
+    if (saving) {
+        saveMaps(); // the next tick goes on from the robot at rest
+    }
 
     PanelView view;
-    view.run = panelRunOf(g_run.mission.stage, g_start.counting);
+    view.run = runLoopPanelRun(g_run, g_start.counting);
     view.mode = mode;
     view.noCalibration = !g_haveCal;
     operatorIoTick(state.timestampMs, view);

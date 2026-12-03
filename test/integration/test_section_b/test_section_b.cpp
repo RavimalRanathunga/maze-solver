@@ -15,7 +15,9 @@
 #include "../../support/MazeGen.h"
 #include "../../support/Seed.h"
 #include "../../support/world/Presets.h"
+#include "../../support/FakeEeprom.h"
 #include "mission/MissionManager.h"
+#include "mission/RunSave.h"
 #include "spec/fixed/Hardware.h"
 #include "spec/fixed/Rules.h"
 #include "spec/tuning/Run.h"
@@ -359,6 +361,95 @@ static void test_the_section_b_parts_are_built_and_only_the_proof_carries_on_a_m
     TEST_ASSERT_EQUAL(static_cast<int>(MissionFault::BadConfig), static_cast<int>(ms.fault));
 }
 
+// How far the robot would roll on if its motors were cut now and left cut for a second: a save is
+// made with the motors cut, and the robot must not go anywhere meanwhile.
+static double coastMm(const World &w)
+{
+    World cut = w;
+    const double before = cut.plant.pos[0];
+    for (int k = 0; k < 100; ++k) {
+        cut.drive(DriveCommand{});
+    }
+    return ::fabs(cut.plant.pos[0] - before);
+}
+
+// The run saves its maps as main.cpp does, after each mission tick: when a save is due the motors
+// are cut, the save is written (the world waits: the loop does) and the next tick goes on. Once at
+// the finish and once when the proof is over, and the robot is standing (all but) still both times:
+// cutting the motors moves it under a millimetre. What is stored is the map and the finish the
+// mission ended with.
+static void test_the_maps_are_saved_at_the_finish_and_after_the_proof()
+{
+    for (int corner = 0; corner < 4; corner += 3) {
+        World w;
+        world::bridgeIn(w, Entry{N, corner, 0, 1u});
+        world::startOnEntryTile(w);
+        FakeEeprom e;
+        e.busyCalls = 1; // as on the chip: a write is busy for a while
+        RunSave rs;
+        runSaveInit(rs, e.port(), storeCheck(e.port()));
+        runSaveArm(rs, true);
+
+        MissionManager ms;
+        begin(ms);
+        const MissionParams p = paramsFor(w, Part::BEntry, Part::BProve);
+        int saves = 0;
+        double worstCoastMm = 0.0;
+        bool firstAtFinish = false;
+        bool secondAtEnd = false;
+        for (uint32_t t = 0; t < 2 * RUN_TICKS && ms.stage != RunStage::Done; ++t) {
+            const DriveCommand cmd = missionStep(ms, p, w.sense());
+            const float fix = missionTakeHeadingFix(ms);
+            if (fix != 0.0f) {
+                headingSet(w.heading, w.heading.deg - fix);
+            }
+            runSaveTick(rs, ms);
+            if (runSaveDue(rs)) {
+                worstCoastMm = ::fmax(worstCoastMm, coastMm(w));
+                ++saves;
+                firstAtFinish = firstAtFinish || (saves == 1 && ms.sectionB.finishKnown &&
+                                                  ms.stage == RunStage::Running);
+                secondAtEnd = secondAtEnd || (saves == 2 && ms.stage == RunStage::Done);
+                TEST_ASSERT_TRUE(runSaveNow(rs, ms));
+                continue; // the motors were cut: the world stands still, as the loop does
+            }
+            w.drive(cmd);
+        }
+        // The last tick ended the proof: its save is due too.
+        runSaveTick(rs, ms);
+        if (runSaveDue(rs)) {
+            ++saves;
+            worstCoastMm = ::fmax(worstCoastMm, coastMm(w));
+            secondAtEnd = secondAtEnd || (saves == 2 && ms.stage == RunStage::Done);
+            TEST_ASSERT_TRUE(runSaveNow(rs, ms));
+        }
+        char msg[48];
+        snprintf(msg, sizeof msg, "corner %d", corner);
+        TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(RunStage::Done), static_cast<int>(ms.stage),
+                                  msg);
+        TEST_ASSERT_EQUAL_MESSAGE(2, saves, msg);
+        TEST_ASSERT_TRUE_MESSAGE(firstAtFinish, msg);
+        TEST_ASSERT_TRUE_MESSAGE(secondAtEnd, msg);
+        TEST_ASSERT_TRUE_MESSAGE(worstCoastMm < 1.0, msg);
+        TEST_ASSERT_FALSE_MESSAGE(runSaveFailed(rs), msg);
+        TEST_ASSERT_EQUAL_MESSAGE(0u, e.writesBusy, msg);
+
+        const StoreStatus st = storeCheck(e.port());
+        TEST_ASSERT_TRUE_MESSAGE(st.header, msg);
+        TEST_ASSERT_FALSE_MESSAGE(st.mapA, msg); // Section A was not run
+        TEST_ASSERT_EQUAL_MESSAGE(1, st.mapB, msg);
+        SectionBMap b;
+        StoredRun run;
+        TEST_ASSERT_TRUE_MESSAGE(storeReadMapB(e.port(), b, run), msg);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(ms.exploreB.map.cell, b.cell, sizeof b.cell, msg);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(ms.exploreB.map.visited, b.visited, sizeof b.visited, msg);
+        TEST_ASSERT_TRUE_MESSAGE(run.finishKnown, msg);
+        TEST_ASSERT_EQUAL_MESSAGE(ms.sectionB.finish, run.finish, msg);
+        TEST_ASSERT_TRUE_MESSAGE(run.proved > 0, msg);
+        TEST_ASSERT_EQUAL_MESSAGE(ms.sectionB.proved, run.proved, msg);
+    }
+}
+
 // The team's maze is built by hand: each column and row of tiles has its own size. The robot is not
 // told them; it measures each tile's boundaries from where its side walls end. In mazes of 254-267
 // mm tiles (the team's, measured), from every corner: it stops on the finish and proves the true
@@ -485,6 +576,7 @@ int main()
     RUN_TEST(test_a_finish_that_is_never_told_ends_in_no_route);
     RUN_TEST(test_a_turn_that_cannot_move_is_a_stuck_turn_in_section_b_too);
     RUN_TEST(test_the_section_b_parts_are_built_and_only_the_proof_carries_on_a_map);
+    RUN_TEST(test_the_maps_are_saved_at_the_finish_and_after_the_proof);
     RUN_TEST(test_a_white_run_carried_in_from_before_the_entry_is_not_the_finish);
     return UNITY_END();
 }

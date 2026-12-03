@@ -1,0 +1,101 @@
+# storage
+
+What the EEPROM keeps between power-ups: the IR line calibration, Section A's map and Section B's map
+with the run's finish. Pure logic in `include/store/` (`EepromPort.h`, `MapStore.h`)
+and `include/mission/RunSave.h`; the robot's EEPROM in `src/app/eeprom_avr.h`; the calibration's own
+way in for `main.cpp` and the bench firmware in `src/line_cal_store.*`. Tests in `test/unit/test_store/`,
+`test/unit/test_run_save/`, `test/integration/test_run_loop/` and `test/integration/test_section_b/`,
+against a fake EEPROM (`test/support/FakeEeprom.h`). Why it is built this way:
+[0030](../decisions/0030-one-eeprom-layout-for-the-calibration-and-the-maps.md).
+
+## The layout
+
+| Address | Bytes | Block | Payload |
+|---|---|---|---|
+| 0 | 68 | old calibration record | read to move it into the layout, then retired (magic cleared) |
+| 128 | 5 | header | magic `0x4D53` ("MS"), layout version (`STORE_LAYOUT_VERSION`, 1) |
+| 136 | 66 | calibration | `white[8]`, `black[8]` (2 bytes each), `scale[8]` (4 bytes each) |
+| 208 | 58 | map A | 49 cell bytes, 7 visited bytes of the 7x7 map |
+| 272, 608 | 335 each | map B, slots 0 and 1 | sequence number (2), 289 cell bytes, 37 visited bytes of the 17x17 map, then the run: finish known (1), finish tile (2), proved length (2) |
+
+Every value is low byte first. Each block ends with a CRC-16/CCITT-FALSE (polynomial `0x1021`, from
+`0xFFFF`) over the block's format version, its id (header 1, calibration 2, map A 3, map B 4 and 5) and
+the payload, low byte first. The formats are `STORE_CAL_FORMAT`, `STORE_MAP_A_FORMAT` and
+`STORE_MAP_B_FORMAT` (all 1; the header's is the layout version): a change inside one block bumps its
+format and costs only that block. `STORE_LAYOUT_VERSION` is bumped only when a block moves, and then
+every block is refused. The addresses and sizes are `constexpr` in `MapStore.h`, with
+`static_assert`s that no block overlaps another or the old record, and that the layout fits
+`EEPROM_BYTES` (`spec/fixed/Hardware.h`).
+
+## Interface
+
+- `EepromPort` - `read(ctx, addr)`, `write(ctx, addr, value)` (starts a write and returns), `ready(ctx)`,
+  an optional `idle(ctx)` called on every wait for the chip, and their context. `eepromAvrPort()` is
+  the robot's. `eepromUpdate()` writes a byte only if it differs.
+- `storeCheck(port)` - a `StoreStatus`: which blocks are good, and map B's newest good slot (-1 if none)
+  and its sequence number. Without a good header of this version, none is.
+- `storeReadCalibration(port, cal)`, `storeReadMapA(port, map)`, `storeReadMapB(port, map, run)` - the
+  block into the robot's own types if it is good; false, and nothing changed, if not. A map read back
+  stands on its start tile facing North, as a new one does.
+- `storeLoadCalibration(port, cal, migrated)` - the calibration at boot: the block, else the old record
+  moved into the layout and read back (`migrated`).
+- `storeSaveHeader()`, `storeSaveMapA()`, `storeSaveMapB(slot, seq, map, run)`, `storeSaveCalibration()` -
+  one block (the calibration with its header), waiting for every byte, then read back against the CRC
+  that was written; written once more if it did not match; false after a second miss. Each takes an
+  optional `uint16_t *written` that gains the bytes that needed a write. The calibration's also retires
+  the old record once both blocks read back.
+- `RunSave` - `runSaveInit(rs, port, status)`, `runSaveArm(rs, explore)`, `runSaveTick(rs, mission)`
+  after each mission tick (notes that a save is due), `runSaveDue()`, `runSaveNow(rs, mission)` (writes
+  it; true if every block read back), `runSaveFailed()`.
+- `RunLoop` ([run_loop](run_loop.md)) holds a `RunSave`: `runLoopSetStore()`, `runLoopSaveDue()`,
+  `runLoopSave()`, and `runLoopPanelRun()`, the run as the panel shows it.
+
+## How it works
+
+**At boot** `main.cpp` loads the calibration (`lineCalLoad()`, moving the old record if needed, about
+0.25 s once), then `storeCheck()`s the layout and hands the result to the run loop. It prints whether
+each map is kept. Nothing reads the maps yet (#65, #66).
+
+**During a run** `runSaveTick()` watches the mission. When Section B's finish is first told it notes a
+save of map A (if Section A's start tile was visited in this run) and map B with the finish; when `BProve`
+ends it notes a save of map B with the proved length. Each event once, only in a run armed by explore
+mode. Map B goes to the slot that does not hold the newest good copy, with the next sequence number; that
+slot becomes the newest good one once its save is read back.
+
+**A save** is made by `main.cpp` in the tick that made it due, in place of applying that tick's command:
+`motorsEnable(false)` (both duties zero, the drivers off), `runLoopSave()`, a return. The next tick goes
+on from the robot at rest. For each block the bytes are written in order, the CRC last, each only if it
+differs and only when the chip is ready, then the block is read and compared with the CRC just written;
+a mismatch writes it again, a second one fails it. A block that fails does not stop the next one, and
+the save is `failed`. While it waits, `EepromPort::idle` shows `PanelRun::Saving` on the LEDs.
+
+**The panel** ([panel](panel.md)) shows both LEDs blinking in turns during a save; after it, `EndedOk` if
+the mission is `Done` and the last save was read back, otherwise `EndedBad`.
+
+**The serial log** prints `store: saving the maps, the robot stands still` and then
+`store: saved in T ms, bytes written N` (or `save FAILED after`).
+
+## Invariants
+
+- Of the old record's bytes (0-67) only the magic is ever written, cleared after a calibration in the
+  layout has been read back.
+- A block is accepted only with a matching CRC under this layout version; a load never returns part of a
+  block.
+- A write is started only when the EEPROM is ready, and a read is made only after the last write has
+  finished.
+- A byte that already holds its value is not written.
+- A save is made only with the motors cut and the robot at rest; `RunSave` never writes by itself.
+- The mission manager includes nothing from `store/`.
+
+## Status
+
+Host tests only: every block refused when blank, damaged, of another version or at another address; a
+saved map and calibration read back identical; the old record moved once and then retired, and kept when
+the new block does not take; a save cut at every byte leaving the previous map or the new one whole; a
+cell that loses a write once (written again) and for good (the save fails, the older good copy in the
+slot is not taken for the new one); a whole Section B run in the host world saving at the finish and after
+the proof with the robot under 1 mm from standing still each time. The Mega build compiles under
+`-Wstack-usage=128`. Not yet on the robot: the old calibration's move, the time a save takes (#54), the
+LED pattern, and a power cycle keeping the calibration and the maps (T10). Section B cannot reach its
+finish on the robot until #60 and #69. Section A's path is not stored as a path: map A keeps the map and
+gets the marker's tile and the proved length when #62 builds them.

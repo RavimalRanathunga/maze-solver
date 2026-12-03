@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <unity.h>
 
+#include "../../support/FakeEeprom.h"
 #include "mission/RunLoop.h"
 #include "panel/PanelStart.h"
 #include "../../support/world/Presets.h"
@@ -142,6 +143,54 @@ static void test_a_run_from_power_on_to_the_marker_and_onto_the_line()
     }
 }
 
+// What the panel shows of the run: a run that ended with a map save that did not read back ended
+// badly, whatever the mission says.
+static void test_a_run_whose_map_save_failed_ends_badly()
+{
+    struct Row {
+        RunStage stage;
+        bool counting;
+        bool saveFailed;
+        PanelRun want;
+    };
+    const Row rows[] = {
+        {RunStage::WaitStart, false, false, PanelRun::Waiting},
+        {RunStage::WaitStart, true, false, PanelRun::Countdown},
+        {RunStage::Running, false, false, PanelRun::Running},
+        {RunStage::Done, false, false, PanelRun::EndedOk},
+        {RunStage::Done, false, true, PanelRun::EndedBad},
+        {RunStage::Fault, false, false, PanelRun::EndedBad},
+    };
+    for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        RunLoop rl;
+        runLoopInit(rl, true, nullptr);
+        rl.mission.stage = rows[i].stage;
+        rl.save.failed = rows[i].saveFailed;
+        TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(rows[i].want),
+                                  static_cast<int>(runLoopPanelRun(rl, rows[i].counting)), "row");
+    }
+}
+
+// The loop hands the EEPROM to the save, says when one is due, and writes it when told.
+static void test_the_run_loop_saves_through_the_eeprom_it_is_given()
+{
+    FakeEeprom e;
+    RunLoop rl;
+    runLoopInit(rl, true, nullptr);
+    runLoopSetStore(rl, e.port(), storeCheck(e.port()));
+    runSaveArm(rl.save, true);
+    TEST_ASSERT_FALSE(runLoopSaveDue(rl));
+    rl.mission.stage = RunStage::Running;
+    rl.mission.part = Part::BProve;
+    rl.mission.sectionB.finishKnown = true;
+    runSaveTick(rl.save, rl.mission);
+    TEST_ASSERT_TRUE(runLoopSaveDue(rl));
+    TEST_ASSERT_EQUAL(0u, e.writes); // nothing is written until the caller has stopped the robot
+    TEST_ASSERT_TRUE(runLoopSave(rl));
+    TEST_ASSERT_FALSE(runLoopSaveDue(rl));
+    TEST_ASSERT_EQUAL(0, storeCheck(e.port()).mapB);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -150,5 +199,7 @@ int main()
     RUN_TEST(test_no_gyro_means_no_run);
     RUN_TEST(test_without_a_line_calibration_the_run_is_walls_only);
     RUN_TEST(test_a_run_from_power_on_to_the_marker_and_onto_the_line);
+    RUN_TEST(test_a_run_whose_map_save_failed_ends_badly);
+    RUN_TEST(test_the_run_loop_saves_through_the_eeprom_it_is_given);
     return UNITY_END();
 }
