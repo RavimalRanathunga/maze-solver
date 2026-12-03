@@ -13,6 +13,7 @@
 #include "motion/MotionControl.h"
 #include "motion/MotionPrimitives.h"
 #include "spec/fixed/Hardware.h"
+#include "spec/tuning/CellExplorer.h"
 #include "spec/tuning/FloorPattern.h"
 #include "spec/tuning/Imu.h"
 #include "spec/tuning/LineFollow.h"
@@ -21,6 +22,10 @@
 struct MissionParams : CellExplorerParams, MarkerExitParams {
     PartRange parts;     // which parts to run: the whole course by default
     FinishSource finish; // what tells Section B's exploring the finish is reached
+    // AProve and AExit's way back never enter the start tile (rules p.5: a re-entry before the
+    // finish aborts the attempt), so a look that lies only behind it is not made and the path may
+    // end unproved.
+    bool proveKeepsOutOfStart = SECTION_A_PROVE_KEEPS_OUT_OF_START;
     MotionControlParams control;
     LineParams line;
 };

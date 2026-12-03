@@ -28,14 +28,15 @@ should cover them all, with the same boot messages, status line, phase lines and
 - The EEPROM layout (#63, [0030](architecture/decisions/0030-one-eeprom-layout-for-the-calibration-and-the-maps.md)):
   the first boot moves the stored calibration into it (`store: line calibration moved into the layout`)
   and the line is followed as before; a power cycle keeps it (T10). The save time (#54) and the LEDs
-  taking turns while the robot stands still for it can be checked only once Section B reaches its
+  solid while the robot stands still for it can be checked only once Section B reaches its
   finish on the robot.
 - Section B's parts (#61, `BEntry`, `BExplore`, `BProve`): host-tested only. A whole-course run cannot
   reach them yet: `Line` has no end rule (#60, `LINE_END_LOST_MM` is 0), so it stays in `Line`. Once it
   ends, the run goes on into them.
 
-The host tests do not reach the explorer's "stop and brake at once" path (`ExploreStatus::Braked`,
-used only when the run ends with `AExplore`, `Parts.h`); the firmware's default run goes on to the exit part.
+Not run on the robot, from Section A's proof (#62, [0032](architecture/decisions/0032-prove-section-a-and-stop-on-the-marker-tile.md)):
+the stop on the marker's tile and the way out read from the sonar's three edges, `AProve` as the proof
+alone, `AExit`'s way back and the map A save's LEDs (its time was 153-199 ms).
 
 ## Decided not to do
 
