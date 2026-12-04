@@ -6,7 +6,8 @@ in the maze size, so Section A's `AProve` (4x4, goal: the marker's tile) and Sec
 map of 17x17 cells, goal: the finish) run one loop. Tested without a world in
 `test/unit/test_section_b_proof/` and through the mission manager in `test/integration/test_section_a/`
 and `test/integration/test_section_b/`. Decisions:
-[0018](../decisions/0018-route-by-estimated-time-and-prove-it.md) (by tile count here; time is #76) and
+[0018](../decisions/0018-route-by-estimated-time-and-prove-it.md),
+[0035](../decisions/0035-cost-the-route-by-estimated-time.md) (the route is costed by estimated time) and
 [0033](../decisions/0033-aprove-is-the-proof-and-aexit-goes-back-to-the-marker.md).
 
 ## Interface
@@ -20,12 +21,12 @@ and `test/integration/test_section_b/`. Decisions:
 
 ## How it works
 
-Each round reads `explorerProof(map, start, goal)` ([maze](maze.md)):
+Each round reads `explorerProof(map, start, goal, kRouteCost)` ([maze](maze.md)):
 
-1. `Proved`: done, `pr.proved` is the length. Nothing is driven when nothing can be shorter.
+1. `Proved`: done, `pr.proved` is the route's length in tiles. Nothing is driven when nothing can be cheaper.
    `NoPlacement`: the tiles visited fit in no maze (the map is wrong): done, unproved.
 2. `NoRoute`: no path even with every unchecked edge open; a fault.
-3. `NotYet`: an unchecked edge on the shortest open path could still shorten it. The robot drives to
+3. `NotYet`: an unchecked edge on the cheapest open route could still lower its cost. The robot drives to
    that edge's tile over checked edges (`cellExplorerDriveTo`). The proof names the tile by what the
    start tile reaches, so with no checked way to it from where the robot stands, the robot looks from
    the tile on the edge's other side instead; with no way to either, the proof ends unproved (`Done`,
@@ -58,6 +59,6 @@ the proof runs until it is proved, ends unproved or faults, however long that ta
 ## Status
 
 Host tests: the proof of Section B (16 runs) and of Section A from every start and heading of the photo
-maze and on random mazes with the marker on every corner: the proved length is the true shortest path by
-tile count, or, kept out of the start tile, 0 when the look it needs lies behind it. Not run on the robot in this
+maze and on random mazes with the marker on every corner: the proved length is the tile count of a cheapest
+route by the estimated time, or, kept out of the start tile, 0 when the look it needs lies behind it. Not run on the robot in this
 form.
