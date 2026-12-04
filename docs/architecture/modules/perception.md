@@ -11,7 +11,7 @@
 - `perceiverReset(pc)`, `perceiverSetCalibration(pc, cal)` - the calibration comes from the EEPROM
   store at boot; this also works out which channels it accepts (`lineCalibrationUsable`).
 - `perceiverSetLevel(pc, counts)` - the forward-axis reading on level ground, from `InclineLevel`.
-- `PerceiveParams` - `mmPerCount`, `dtMs`, `frozenMs`, `frontFrozenMm`, `wall`, `irPitchMm`,
+- `PerceiveParams` - `mmPerCount`, `dtMs`, `sideFrozenMm`, `frontFrozenMm`, `wall`, `irPitchMm`,
   `whiteGlitchMm`. Every default is the
   value in the `spec/` headers, so a default-constructed one is the spec.
 - `perceive(pc, state, params, out)` - fills `Perception`: `motion` (distance, speed, heading, yaw
@@ -36,12 +36,14 @@ counts with a threshold and no trigonometry is needed
 
 ## Sensor health
 
-- **Frozen side sensor:** a valid side reading that does not change at all for `frozenMs`
-  (`WALL_FROZEN_MS`, 400 ms) is a stuck sensor, since a real one scatters by a few mm. Its valid bit
-  is dropped, so it is neither wall nor open and cannot steer the robot.
-- **Frozen front sensor:** the front is judged by travel, not time (a still robot against a wall
-  reads the same value for ever): an unchanging valid reading over `FRONT_FROZEN_MM` (60 mm) of
-  odometer is frozen, since closing on a wall changes it by the distance covered.
+- **Frozen side sensor:** judged by travel, not time: a valid side reading that does not change at
+  all over `SIDE_FROZEN_MM` (60 mm) of odometer, either way, is a stuck sensor, since driving a real
+  one scatters by a few mm. Its valid bit is dropped, so it is neither wall nor open and cannot steer
+  the robot. At rest, and turning in place, nothing freezes: a still robot beside a wall reads the
+  same value for as long as it stands (the start check reads it standing).
+- **Frozen front sensor:** judged by travel too (a still robot against a wall reads the same value
+  for ever): an unchanging valid reading over `FRONT_FROZEN_MM` (60 mm) of odometer is frozen, since
+  closing on a wall changes it by the distance covered.
 - **Stray side echoes:** each side reading is the median of its last three distinct echoes, so
   one stray echo is dropped; a real change comes through one echo (60 ms) later. The front is not
   filtered here: the step cell refuses its stray echoes (two must agree), and a median would lag a
@@ -68,4 +70,6 @@ and then `lineView()`.
 Distance, speed and yaw rate have been checked on the robot (the odometer matched a tape measure to
 under 1%). The incline (against the bench level `IMU_ACCEL_FORWARD_LEVEL_COUNTS`, threshold
 `RAMP_INCLINE_COUNTS`) and the line view ran in the Section A run at the mid-evaluation (tag
-`v0.1-section-a`). The level capture is not called by the firmware.
+`v0.1-section-a`). The level capture is not called by the firmware. The side frozen rule by travel
+was checked on the robot (bench firmware, 2026-12-04): standing still for 10 s and more beside walls
+at 131-142 mm and open sides at 373-1141 mm, every side reading was kept on every tick.
