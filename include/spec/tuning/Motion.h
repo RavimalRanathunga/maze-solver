@@ -18,12 +18,14 @@ constexpr float KI_TURN_HOLD = 8.0f; // driving: a turn-sized integral rings on 
 constexpr float KD_TURN = 0.5f;
 
 // ---- Motion limits and feedforward ------------------------------ [TUNED] --
-// Feedforward fit from logged step responses at stepped duty; accelerations are the fastest
-// slip-free ramps. Line-following speed and acceleration: tuning/LineFollow.h.
-constexpr float SEARCH_SPEED_MM_S = 150.0f;       // cruise speed while exploring
+// Feedforward fit from logged step responses at stepped duty; the linear acceleration is the
+// fastest slip-free ramp. Line-following speed and acceleration: tuning/LineFollow.h.
+// The cruise speed and the turn limits ran the whole course on the robot; slip at the turn ramp was
+// not measured. docs/calibration/2026-12-07-explore-speed.md
+constexpr float SEARCH_SPEED_MM_S = 200.0f;       // cruise speed while exploring
 constexpr float ACCEL_MM_S2 = 500.0f;             // linear acceleration and deceleration
-constexpr float TURN_RATE_MAX_DPS = 120.0f;       // in-place turn peak rate
-constexpr float TURN_ACCEL_DPS2 = 400.0f;         // in-place turn ramp
+constexpr float TURN_RATE_MAX_DPS = 150.0f;       // in-place turn peak rate
+constexpr float TURN_ACCEL_DPS2 = 600.0f;         // in-place turn ramp
 constexpr float FEEDFORWARD_PWM_PER_MM_S = 1.15f; // duty counts per mm/s of wheel speed
 constexpr float FEEDFORWARD_PWM_PER_DPS = 1.3f;   // duty counts per deg/s of yaw rate
 // Friction a rolling wheel must beat, added along the speed reference while it is non-zero. The
@@ -45,7 +47,7 @@ constexpr uint16_t CONTROL_MIN_PWM_L = 0;
 constexpr uint16_t CONTROL_MIN_PWM_R = 0;
 
 // ---- Moves ------------------------------------------------------ [TUNED] --
-// 40 absolute 90/180 deg turns, both ways: all within 2 deg of target in 1.3-2.7 s.
+// Turns took 1.0-1.6 s on the robot (2026-12-07).
 // STEP_TOLERANCE_MM: the front sensor jitters +-4 mm and a centre needs ~+-10 mm.
 constexpr float STEP_TOLERANCE_MM = 8.0f;  // a stop this close to the target counts as arrived
 constexpr float TURN_TOLERANCE_DEG = 2.0f; // a turn this close to the target counts as done
@@ -62,8 +64,9 @@ constexpr float PROGRESS_MIN_DEG = 1.0f;
 constexpr uint16_t PATIENCE_MS = 2000; // 0 = off
 
 // ---- Stall protection -------------------------------------- [HOST MODEL] --
-// Duty >= STALL_DUTY with no motion for STALL_TIME_MS cuts the motors. Tuned moves peak at ~280
-// while moving and sit below ~80 when stuck at a target. Not yet exercised by a real stall.
+// Duty >= STALL_DUTY with no motion for STALL_TIME_MS cuts the motors. A moving robot goes past
+// that duty (424 exploring, 490 on the line, 2026-12-07), so the speed and yaw limits are what tell
+// a stall; stuck at a target the duty sits below ~80. Not yet exercised by a real stall.
 constexpr uint16_t STALL_DUTY = 250; // 0 = disabled
 constexpr uint16_t STALL_TIME_MS = 600;
 constexpr float STALL_MIN_SPEED_MM_S = 5.0f;
