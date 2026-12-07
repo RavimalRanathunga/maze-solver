@@ -17,11 +17,26 @@
 #include "spec/tuning/CellExplorer.h"
 #include "spec/tuning/FloorPattern.h"
 #include "spec/tuning/Imu.h"
+#include "spec/tuning/KeptRun.h"
 #include "spec/tuning/LineFollow.h"
 #include "spec/tuning/Motion.h"
 
+// A run on the maps kept from the exploring trial (ADR 0038): from the start tile to the finish by
+// the quickest route over them, nothing explored. KeptRun.h loads the maps.
+enum class KeptMode : uint8_t {
+    Off,
+    // Verifies as it goes: the walls read on the start tile and on the entry tile must agree with
+    // the kept map, and a wall found where the map has none is written to it, which changes the
+    // route (the corrected map is saved for the fast run, RunSave.h). With no way left on the map
+    // it looks for one.
+    Safe,
+    // Trusts the map: no wall read on the way is written to it.
+    Fast,
+};
+
 struct MissionParams : CellExplorerParams, MarkerExitParams {
-    PartRange parts;     // which parts to run: the whole course by default
+    PartRange parts; // which parts to run: the whole course by default
+    KeptMode kept = KeptMode::Off;
     FinishSource finish; // what tells Section B's exploring the finish is reached
     // AProve and AExit's way back never enter the start tile (rules p.5: a re-entry before the
     // finish aborts the attempt), so a look that lies only behind it is not made and the path may
@@ -98,4 +113,22 @@ inline MissionParams missionParams()
     e.markerWithinMm = ENTRY_MARKER_WITHIN_MM;
     e.frontStopMm = ENTRY_FRONT_STOP_MM;
     return p;
+}
+
+// The parameters of a run on the kept maps, from the way out of Section A to the finish tile. The
+// wall sampling lead is lengthened towards what the speed brakes in, up to
+// KEPT_SAMPLE_LEAD_MAX_MM.
+inline void keptParamsSet(MissionParams &p, bool fast)
+{
+    p.kept = fast ? KeptMode::Fast : KeptMode::Safe;
+    p.parts = PartRange{Part::AExit, Part::BExplore};
+    p.step.cruiseMmS = fast ? KEPT_FAST_SPEED_MM_S : KEPT_SAFE_SPEED_MM_S;
+    p.step.plan.accelMmS2 = fast ? KEPT_FAST_ACCEL_MM_S2 : KEPT_SAFE_ACCEL_MM_S2;
+    p.step.plan.turnRateMaxDps = fast ? KEPT_FAST_TURN_RATE_DPS : KEPT_SAFE_TURN_RATE_DPS;
+    p.step.wall.kp = KEPT_WALL_KP;
+    const float brakeMm = p.step.cruiseMmS * p.step.cruiseMmS / (2.0f * p.step.plan.accelMmS2);
+    if (p.step.sampleLeadMm < brakeMm) {
+        const float lead = brakeMm + 2.0f;
+        p.step.sampleLeadMm = lead < KEPT_SAMPLE_LEAD_MAX_MM ? lead : KEPT_SAMPLE_LEAD_MAX_MM;
+    }
 }
